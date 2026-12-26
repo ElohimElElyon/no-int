@@ -1,0 +1,38 @@
+# no-int
+
+Single-header CUDA primitives unpacking `INT4`, `UINT5`, `UINT6`, and `INT8` weights directly into IEEE-754 `FP16` subnormals (`half2`) for `HFMA2` execution without `HSUB2`, `PRMT`, `I2F`, or native integer tensor cores.
+
+## Usage
+
+```cuda
+#include "no_int.cuh"
+
+__device__ float dot_u4x8(uint32_t w_u4x8, half2 y_le, half2 y_lo, half2 y_he, half2 y_ho) {
+    // Subnormal weights carry an implicit 2^-18 scale; pre-scale activations to match.
+    half2 le, lo, he, ho;
+    no_int4x8_to_half2x4_sub_raw(w_u4x8, le, lo, he, ho);
+
+    half2 acc0 = __hmul2(le, y_le);
+    half2 acc1 = __hmul2(lo, y_lo);
+    acc0 = __hfma2(he, y_he, acc0);
+    acc1 = __hfma2(ho, y_ho, acc1);
+
+    const half2 s = __hadd2(acc0, acc1);
+    return __low2float(s) + __high2float(s);
+}
+```
+
+## API
+
+| Function | Output / Behavior |
+| :--- | :--- |
+| `no_int4x8_to_half2x4_sub_raw(u, le, lo, he, ho)` | `INT4x8` (`0..15`) to `4x half2 * 2^-18` |
+| `no_int4x8_to_half2x4_sub_v1_raw(u, le, lo, he, ho)` | 1-shift `INT4x8` to split `2^-24` (`le/lo`) and `2^-20` (`he/ho`) |
+| `no_int8x4_to_half2x2_sub_raw(s8_4, ev, od)` | 4-ALU `LOP3` signed `INT8x4` (`+128` biased) to `2x half2 * 2^-22` |
+| `no_int4x4_{lo,hi}_to_half2x2_sub_raw(u, e, o)` | Low or high nibble `INT4x4` to `2x half2 * 2^-18` |
+| `no_uint5x8_q5k_to_half2x4_sub_v1_raw(ql, h, ...)` | 1-shift + `LOP3` `Q5_K` to split `2^-24` / `2^-20` |
+| `no_uint5x8_q5k_to_half2x4_sub_raw(ql, h, ...)` | `Q5_K` (`0..31`) to `4x half2 * 2^-19` |
+| `no_uint6x4_to_half2x2_sub_raw(q6_4, ev, od)` | `Q6_K` (`0..63`) to `2x half2 * 2^-20` |
+| `no_hfma2_dot16(w, y)` / `no_hfma2_dot32(w, y)` | 2-way unrolled `half2` dot product to `float` |
+
+Header: [include/no_int.cuh](include/no_int.cuh)
