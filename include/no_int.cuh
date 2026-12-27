@@ -12,6 +12,8 @@
 //   no_uint5x8_q5k_to_half2x4_sub_v1_raw  : 1-shift+LOP3 Q5_K -> split 2^-24 / 2^-20 half2
 //   no_uint5x8_q5k_to_half2x4_sub_raw     : Q5_K -> 4x half2 * 2^-19
 //   no_uint6x4_to_half2x2_sub_raw         : Q6_K -> 2x half2 * 2^-20
+//   no_shfl_lut16_init_iq4nl_h16          : 1-reg warp-duplicated FP16 LUT for IQ4_NL / IQ4_XS
+//   no_shfl_lut16_u4x4_{lo,hi}_to_half2x2 : 9-op zero-AND zero-CVT SHFL-LUT 4-bit -> 2x half2
 //   no_hfma2_dot{16,32}                   : 2-way unrolled HFMA2 dot helpers
 
 #pragma once
@@ -180,6 +182,106 @@ __device__ __forceinline__ void no_uint6x4_to_half2x2_sub_raw(
     const uint32_t r_od = (q6_4 >> 4) & M_Q6;
     ev = *reinterpret_cast<const half2 *>(&r_ev);
     od = *reinterpret_cast<const half2 *>(&r_od);
+}
+
+// ----------------------------------------------------------------------------
+// 1-Register Warp-Duplicated SHFL-LUT (IQ4_NL / IQ4_XS / arbitrary 16-entry FP16 LUT)
+//
+// Stores 16 FP16 bit patterns in a single uint32_t register duplicated across
+// lanes 0..15 and 16..31 (lane & 15). Because hardware SHFL.IDX reads only the
+// low 5 bits (idx & 31) and bit 4 selects the identical copy, 4-bit nibbles need
+// ZERO masking (& 0xF), ZERO Pipe-A ALU, and ZERO I2F/F2F conversions:
+//   4 weights -> 3 SHR + 4 SHFL.IDX + 2 PRMT (9 ops, dual-issues with HFMA2).
+//
+// Precondition: all 32 lanes of the warp must be active (mask 0xffffffff).
+// ----------------------------------------------------------------------------
+
+__device__ __forceinline__ uint32_t no_shfl_lut16_lookup_raw(uint32_t lut_reg, uint32_t idx_low4) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 300
+    uint32_t r;
+    asm("shfl.sync.idx.b32 %0, %1, %2, 31, 0xffffffff;" : "=r"(r) : "r"(lut_reg), "r"(idx_low4));
+    return r;
+#else
+    return __shfl_sync(0xffffffffu, lut_reg, static_cast<int>(idx_low4 & 15u));
+#endif
+}
+
+// Initialize 1-reg warp-duplicated FP16 LUT from any 16-entry half/uint16_t table.
+__device__ __forceinline__ uint32_t no_shfl_lut16_load_u16(const uint16_t tbl[16]) {
+    return static_cast<uint32_t>(tbl[threadIdx.x & 15]);
+}
+
+__device__ __forceinline__ uint32_t no_shfl_lut16_load_f16(const half tbl[16]) {
+    return static_cast<uint32_t>(__half_as_ushort(tbl[threadIdx.x & 15]));
+}
+
+// Built-in exact IEEE-754 FP16 LUT for ggml IQ4_NL / IQ4_XS:
+//   {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113}
+__device__ __forceinline__ uint32_t no_shfl_lut16_init_iq4nl_h16() {
+    static constexpr uint16_t kIq4NlH16[16] = {
+        0xD7F0u, 0xD680u, 0xD530u, 0xD410u, 0xD220u, 0xD060u, 0xCD80u, 0xC900u,
+        0x3C00u, 0x4A80u, 0x4E40u, 0x50C0u, 0x52A0u, 0x5450u, 0x5590u, 0x5710u
+    };
+    return static_cast<uint32_t>(kIq4NlH16[threadIdx.x & 15]);
+}
+
+// Unpack 4 low nibbles [b0_lo, b1_lo, b2_lo, b3_lo] -> in-order half2(b0,b1), half2(b2,b3).
+// 9 ops on sm_60: 3 SHR + 4 SHFL.IDX + 2 PRMT (0 AND, 0 Pipe-A, 0 CVT).
+__device__ __forceinline__ void no_shfl_lut16_u4x4_lo_to_half2x2(
+        uint32_t u, uint32_t lut_h16, half2 & h01, half2 & h23) {
+    const uint32_t v0 = no_shfl_lut16_lookup_raw(lut_h16, u);
+    const uint32_t v1 = no_shfl_lut16_lookup_raw(lut_h16, u >> 8);
+    const uint32_t v2 = no_shfl_lut16_lookup_raw(lut_h16, u >> 16);
+    const uint32_t v3 = no_shfl_lut16_lookup_raw(lut_h16, u >> 24);
+    const uint32_t r0 = __byte_perm(v0, v1, 0x5410u);
+    const uint32_t r1 = __byte_perm(v2, v3, 0x5410u);
+    h01 = *reinterpret_cast<const half2 *>(&r0);
+    h23 = *reinterpret_cast<const half2 *>(&r1);
+}
+
+// Unpack 4 high nibbles [b0_hi, b1_hi, b2_hi, b3_hi] -> in-order half2(b0,b1), half2(b2,b3).
+__device__ __forceinline__ void no_shfl_lut16_u4x4_hi_to_half2x2(
+        uint32_t u, uint32_t lut_h16, half2 & h01, half2 & h23) {
+    const uint32_t v0 = no_shfl_lut16_lookup_raw(lut_h16, u >> 4);
+    const uint32_t v1 = no_shfl_lut16_lookup_raw(lut_h16, u >> 12);
+    const uint32_t v2 = no_shfl_lut16_lookup_raw(lut_h16, u >> 20);
+    const uint32_t v3 = no_shfl_lut16_lookup_raw(lut_h16, u >> 28);
+    const uint32_t r0 = __byte_perm(v0, v1, 0x5410u);
+    const uint32_t r1 = __byte_perm(v2, v3, 0x5410u);
+    h01 = *reinterpret_cast<const half2 *>(&r0);
+    h23 = *reinterpret_cast<const half2 *>(&r1);
+}
+
+// Even/odd variants: ev = half2(b0, b2), od = half2(b1, b3) (same 9-10 ops, matches eo Y layout).
+__device__ __forceinline__ void no_shfl_lut16_u4x4_lo_to_half2x2_eo(
+        uint32_t u, uint32_t lut_h16, half2 & ev, half2 & od) {
+    const uint32_t v0 = no_shfl_lut16_lookup_raw(lut_h16, u);
+    const uint32_t v1 = no_shfl_lut16_lookup_raw(lut_h16, u >> 8);
+    const uint32_t v2 = no_shfl_lut16_lookup_raw(lut_h16, u >> 16);
+    const uint32_t v3 = no_shfl_lut16_lookup_raw(lut_h16, u >> 24);
+    const uint32_t re = __byte_perm(v0, v2, 0x5410u);
+    const uint32_t ro = __byte_perm(v1, v3, 0x5410u);
+    ev = *reinterpret_cast<const half2 *>(&re);
+    od = *reinterpret_cast<const half2 *>(&ro);
+}
+
+__device__ __forceinline__ void no_shfl_lut16_u4x4_hi_to_half2x2_eo(
+        uint32_t u, uint32_t lut_h16, half2 & ev, half2 & od) {
+    const uint32_t v0 = no_shfl_lut16_lookup_raw(lut_h16, u >> 4);
+    const uint32_t v1 = no_shfl_lut16_lookup_raw(lut_h16, u >> 12);
+    const uint32_t v2 = no_shfl_lut16_lookup_raw(lut_h16, u >> 20);
+    const uint32_t v3 = no_shfl_lut16_lookup_raw(lut_h16, u >> 28);
+    const uint32_t re = __byte_perm(v0, v2, 0x5410u);
+    const uint32_t ro = __byte_perm(v1, v3, 0x5410u);
+    ev = *reinterpret_cast<const half2 *>(&re);
+    od = *reinterpret_cast<const half2 *>(&ro);
+}
+
+// Unpack all 8 nibbles in u32 -> 4 in-order half2s (lo01, lo23, hi01, hi23).
+__device__ __forceinline__ void no_shfl_lut16_u4x8_to_half2x4(
+        uint32_t u, uint32_t lut_h16, half2 & lo01, half2 & lo23, half2 & hi01, half2 & hi23) {
+    no_shfl_lut16_u4x4_lo_to_half2x2(u, lut_h16, lo01, lo23);
+    no_shfl_lut16_u4x4_hi_to_half2x2(u, lut_h16, hi01, hi23);
 }
 
 // 2-way unrolled half2 dot helpers
