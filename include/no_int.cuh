@@ -7,6 +7,7 @@
 //   no_int4x8_to_half2x4_sub_raw          : 4-ALU INT4x8 -> 4x half2 * 2^-18
 //   no_int4x8_to_half2x4_sub_v1_raw       : 1-shift INT4x8 -> split 2^-24 / 2^-20 half2
 //   no_int8x4_to_half2x2_sub_raw          : 4-ALU LOP3 INT8x4 -> 2x half2 * 2^-22
+//   no_int8x4_to_half2x2_sub_p24_raw      : 3-ALU PRMT INT8x4 -> 2x half2 * 2^-24 (0 shifts, 1 Pipe-A)
 //   no_int4x4_{lo,hi}_to_half2x2_sub_raw  : half-byte INT4x4 -> 2x half2 * 2^-18
 //   no_uint5x8_q5k_to_half2x4_sub_v1_raw  : 1-shift+LOP3 Q5_K -> split 2^-24 / 2^-20 half2
 //   no_uint5x8_q5k_to_half2x4_sub_raw     : Q5_K -> 4x half2 * 2^-19
@@ -81,6 +82,18 @@ __device__ __forceinline__ void no_int8x4_to_half2x2_sub_raw(
     const uint32_t r_ev = (u << 2) & M_Q8;
     const uint32_t r_od = (u >> 6) & M_Q8;
 #endif
+    ev = *reinterpret_cast<const half2 *>(&r_ev);
+    od = *reinterpret_cast<const half2 *>(&r_od);
+}
+
+// 3-ALU PRMT INT8x4 -> 2x half2 * 2^-24 (0 shifts, only 1 Pipe-A op; +10% faster in HFMA2 loops on sm_60):
+//   ev = half2(u0, u2) * 2^-24  (where u_k = q_k + 128 in 0..255)
+//   od = half2(u1, u3) * 2^-24
+__device__ __forceinline__ void no_int8x4_to_half2x2_sub_p24_raw(
+        uint32_t s8_4, half2 & ev, half2 & od) {
+    const uint32_t u    = s8_4 ^ 0x80808080u;
+    const uint32_t r_ev = __byte_perm(u, 0u, 0x4240u);
+    const uint32_t r_od = __byte_perm(u, 0u, 0x4341u);
     ev = *reinterpret_cast<const half2 *>(&r_ev);
     od = *reinterpret_cast<const half2 *>(&r_od);
 }

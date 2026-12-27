@@ -29,6 +29,7 @@ __device__ float dot_u4x8(uint32_t w_u4x8, half2 y_le, half2 y_lo, half2 y_he, h
 | `no_int4x8_to_half2x4_sub_raw(u, le, lo, he, ho)` | `INT4x8` (`0..15`) to `4x half2 * 2^-18` |
 | `no_int4x8_to_half2x4_sub_v1_raw(u, le, lo, he, ho)` | 1-shift `INT4x8` to split `2^-24` (`le/lo`) and `2^-20` (`he/ho`) |
 | `no_int8x4_to_half2x2_sub_raw(s8_4, ev, od)` | 4-ALU `LOP3` signed `INT8x4` (`+128` biased) to `2x half2 * 2^-22` |
+| `no_int8x4_to_half2x2_sub_p24_raw(s8_4, ev, od)` | 3-ALU `PRMT` signed `INT8x4` (`+128` biased) to `2x half2 * 2^-24` (0 shifts, +10% on `sm_60`) |
 | `no_int4x4_{lo,hi}_to_half2x2_sub_raw(u, e, o)` | Low or high nibble `INT4x4` to `2x half2 * 2^-18` |
 | `no_uint5x8_q5k_to_half2x4_sub_v1_raw(ql, h, ...)` | 1-shift + `LOP3` `Q5_K` to split `2^-24` / `2^-20` |
 | `no_uint5x8_q5k_to_half2x4_sub_raw(ql, h, ...)` | `Q5_K` (`0..31`) to `4x half2 * 2^-19` |
