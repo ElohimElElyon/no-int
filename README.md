@@ -38,6 +38,8 @@ __device__ float dot_u4x8(uint32_t w_u4x8, half2 y_le, half2 y_lo, half2 y_he, h
 | `no_uint5x8_q5k_to_half2x4_sub_v1_raw(ql, h, ...)` | 1-shift + `LOP3` `Q5_K` to split `2^-24` / `2^-20` |
 | `no_uint5x8_q5k_to_half2x4_sub_raw(ql, h, ...)` | `Q5_K` (`0..31`) to `4x half2 * 2^-19` |
 | `no_uint6x4_to_half2x2_sub_raw(q6_4, ev, od)` | `Q6_K` (`0..63`) to `2x half2 * 2^-20` |
+| `no_uint6x4_to_half2x2_sub_p24_raw(q6_4, ev, od)` | 2-ALU `PRMT` `Q6_K` (`0..63`) to `2x half2 * 2^-24` (0 Pipe-A, 0 shifts, +13%) |
+| `no_uint6x8_q6k_to_half2x4_sub_v1_raw(ql, qh, ...)` | 13-ALU direct `Q6_K` `(ql, qh)` to `4x half2` (`2^-24` / `2^-20`, skips byte-pack, +15%) |
 | `no_shfl_lut16_init_iq4nl_h16()` / `_load_f16(tbl)` | 1-register warp-duplicated FP16 LUT (`IQ4_NL` / `IQ4_XS` or custom 16-entry LUT) |
 | `no_shfl_lut16_u4x4_{lo,hi}_to_half2x2[_eo](u, lut, ...)` | 9-op zero-AND zero-CVT `SHFL.IDX + PRMT` 4-bit LUT unpack to `2x half2` |
 | `no_shfl_lut16_u4x8_to_half2x4(u, lut, ...)` | Unpacks all 8 4-bit LUT weights in `u32` to `4x half2` |

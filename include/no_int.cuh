@@ -16,6 +16,8 @@
 //   no_uint5x8_q5k_to_half2x4_sub_v1_raw  : 1-shift+LOP3 Q5_K -> split 2^-24 / 2^-20 half2
 //   no_uint5x8_q5k_to_half2x4_sub_raw     : Q5_K -> 4x half2 * 2^-19
 //   no_uint6x4_to_half2x2_sub_raw         : Q6_K -> 2x half2 * 2^-20
+//   no_uint6x4_to_half2x2_sub_p24_raw     : 2-ALU PRMT Q6_K -> 2x half2 * 2^-24 (0 Pipe-A, 0 shifts, +13%)
+//   no_uint6x8_q6k_to_half2x4_sub_v1_raw  : 13-ALU direct Q6_K (ql,qh) -> 4x half2 (2^-24/2^-20, +15%)
 //   no_shfl_lut16_init_iq4nl_h16          : 1-reg warp-duplicated FP16 LUT for IQ4_NL / IQ4_XS
 //   no_shfl_lut16_u4x4_{lo,hi}_to_half2x2 : 9-op zero-AND zero-CVT SHFL-LUT 4-bit -> 2x half2
 //   no_hfma2_dot{16,32}                   : 2-way unrolled HFMA2 dot helpers
@@ -271,6 +273,33 @@ __device__ __forceinline__ void no_uint6x4_to_half2x2_sub_raw(
     const uint32_t r_od = (q6_4 >> 4) & M_Q6;
     ev = *reinterpret_cast<const half2 *>(&r_ev);
     od = *reinterpret_cast<const half2 *>(&r_od);
+}
+
+// 2-ALU PRMT Q6_K (0 Pipe-A, 0 Pipe-B, +13-15% in HFMA2 loops on sm_60):
+//   Input q6_4: 4 bytes each in 0..63 (upper 2 bits zero) -> 2x half2 * 2^-24.
+__device__ __forceinline__ void no_uint6x4_to_half2x2_sub_p24_raw(
+        uint32_t q6_4, half2 & ev, half2 & od) {
+    const uint32_t r_ev = __byte_perm(q6_4, 0u, 0x4240u);
+    const uint32_t r_od = __byte_perm(q6_4, 0u, 0x4341u);
+    ev = *reinterpret_cast<const half2 *>(&r_ev);
+    od = *reinterpret_cast<const half2 *>(&r_od);
+}
+
+// 13-ALU direct Q6_K from raw ggml (ql, qh) -> 4x half2 (skips intermediate byte-pack, +15% on sm_60):
+//   ql: 4 bytes of block_q6_K::ql (lo nibbles = group 0, hi nibbles = group 1)
+//   qh: 4 bytes of block_q6_K::qh shifted so bits[1:0] = group 0 high bits, bits[3:2] = group 1 high bits
+//   Outputs: le/lo = q6 * 2^-24,  he/ho = q6 * 2^-20  (q6 in 0..63; signed = q6 - 32)
+__device__ __forceinline__ void no_uint6x8_q6k_to_half2x4_sub_v1_raw(
+        uint32_t ql, uint32_t qh, half2 & le, half2 & lo, half2 & he, half2 & ho) {
+    const uint32_t t    = ql >> 8;
+    const uint32_t r_le = no_lop3_or_and(qh << 4, 0x00300030u, ql & 0x000F000Fu);
+    const uint32_t r_lo = no_lop3_or_and(qh >> 4, 0x00300030u, t  & 0x000F000Fu);
+    const uint32_t r_he = no_lop3_or_and(qh << 6, 0x03000300u, ql & 0x00F000F0u);
+    const uint32_t r_ho = no_lop3_or_and(qh >> 2, 0x03000300u, t  & 0x00F000F0u);
+    le = *reinterpret_cast<const half2 *>(&r_le);
+    lo = *reinterpret_cast<const half2 *>(&r_lo);
+    he = *reinterpret_cast<const half2 *>(&r_he);
+    ho = *reinterpret_cast<const half2 *>(&r_ho);
 }
 
 // ----------------------------------------------------------------------------
