@@ -28,6 +28,8 @@ __device__ float dot_u4x8(uint32_t w_u4x8, half2 y_le, half2 y_lo, half2 y_he, h
 | :--- | :--- |
 | `no_uint2x16_to_half2x8_sub_v1_raw(u, g0..g3)` | 9-ALU 1-shift `Q2_K` (`16x u2` -> `8x half2` at `2^-24..2^-18`, 0.56 ALU/w) |
 | `no_uint2x8_to_half2x4_sub_raw(u16, h0..h3)` | 8-ALU uniform `Q2_0` (`8x u2` -> `4x half2 * 2^-24`, zero `HSUB2`) |
+| `no_uint3x4_q3k_to_half2x2_sub_raw(ql_s, hm_s, ev, od)` | 7-ALU single-group `Q3_K` (`4x u3` -> `2x half2 * 2^-24`, zero `HSUB2`) |
+| `no_uint3x16_q3k_to_half2x8_sub_v1_raw(ql, hm, g0..g3)` | 25-ALU 4-group `Q3_K` (`16x u3` -> `8x half2` at `2^-24..2^-18`, 1.56 ALU/w) |
 | `no_int4x8_to_half2x4_sub_raw(u, le, lo, he, ho)` | `INT4x8` (`0..15`) to `4x half2 * 2^-18` |
 | `no_int4x8_to_half2x4_sub_v1_raw(u, le, lo, he, ho)` | 1-shift `INT4x8` to split `2^-24` (`le/lo`) and `2^-20` (`he/ho`) |
 | `no_int8x4_to_half2x2_sub_raw(s8_4, ev, od)` | 4-ALU `LOP3` signed `INT8x4` (`+128` biased) to `2x half2 * 2^-22` |

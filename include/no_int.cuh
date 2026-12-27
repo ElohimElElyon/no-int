@@ -6,6 +6,8 @@
 //
 //   no_uint2x16_to_half2x8_sub_v1_raw     : 9-ALU 1-shift Q2_K -> 8x half2 (2^-24..2^-18)
 //   no_uint2x8_to_half2x4_sub_raw         : 8-ALU uniform Q2_0 -> 4x half2 * 2^-24
+//   no_uint3x4_q3k_to_half2x2_sub_raw     : 7-ALU Q3_K -> 2x half2 * 2^-24
+//   no_uint3x16_q3k_to_half2x8_sub_v1_raw : 25-ALU Q3_K -> 8x half2 (2^-24..2^-18)
 //   no_int4x8_to_half2x4_sub_raw          : 4-ALU INT4x8 -> 4x half2 * 2^-18
 //   no_int4x8_to_half2x4_sub_v1_raw       : 1-shift INT4x8 -> split 2^-24 / 2^-20 half2
 //   no_int8x4_to_half2x2_sub_raw          : 4-ALU LOP3 INT8x4 -> 2x half2 * 2^-22
@@ -171,6 +173,49 @@ __device__ __forceinline__ uint32_t no_lop3_or_and(uint32_t a, uint32_t b, uint3
 #else
     return (a & b) | c;
 #endif
+}
+
+// ----------------------------------------------------------------------------
+// UINT3 (Q3_K, 0..7 into FP16 subnormals, zero HSUB2; signed q3 = u3 - 4)
+// ----------------------------------------------------------------------------
+
+// Single-group Q3_K UINT3x4 -> 2x half2 * 2^-24 (7 ALU, 0 PRMT, 0 HSUB2):
+//   ql_s: 4 bytes with 2-bit low parts at bits [1:0] (e.g. qs >> (2*(g&3)))
+//   hm_s: 4 bytes with 1-bit high parts at bit [0]  (e.g. hmask >> g)
+__device__ __forceinline__ void no_uint3x4_q3k_to_half2x2_sub_raw(
+        uint32_t ql_s, uint32_t hm_s, half2 & ev, half2 & od) {
+    const uint32_t r_ev = no_lop3_or_and(hm_s << 2, 0x00040004u,  ql_s       & 0x00030003u);
+    const uint32_t r_od = no_lop3_or_and(hm_s >> 6, 0x00040004u, (ql_s >> 8) & 0x00030003u);
+    ev = *reinterpret_cast<const half2 *>(&r_ev);
+    od = *reinterpret_cast<const half2 *>(&r_od);
+}
+
+// 4-group Q3_K UINT3x16 -> 8x half2 split subnormals (25 ALU = 1.56 ALU/w, 0 HSUB2):
+//   ql: 4 bytes of block_q3_K::qs (4 groups at shifts 0, 2, 4, 6)
+//   hm: 4 bytes of block_q3_K::hmask (raw for first 128 elems, or >> 4 for second 128 elems)
+//   g0_{e,o}: u3 * 2^-24 | g1_{e,o}: u3 * 2^-22 | g2_{e,o}: u3 * 2^-20 | g3_{e,o}: u3 * 2^-18
+__device__ __forceinline__ void no_uint3x16_q3k_to_half2x8_sub_v1_raw(
+        uint32_t ql, uint32_t hm,
+        half2 & g0_e, half2 & g0_o,
+        half2 & g1_e, half2 & g1_o,
+        half2 & g2_e, half2 & g2_o,
+        half2 & g3_e, half2 & g3_o) {
+    const uint32_t t   = ql >> 8;
+    const uint32_t h0  = hm << 2;
+    const uint32_t h1  = hm << 3;
+    const uint32_t h2  = hm << 4;
+    const uint32_t r0e = no_lop3_or_and(h0,                         0x00040004u, ql & 0x00030003u);
+    const uint32_t r0o = no_lop3_or_and(__byte_perm(h0, 0, 0x4341), 0x00040004u, t  & 0x00030003u);
+    const uint32_t r1e = no_lop3_or_and(h1,                         0x00100010u, ql & 0x000C000Cu);
+    const uint32_t r1o = no_lop3_or_and(__byte_perm(h1, 0, 0x4341), 0x00100010u, t  & 0x000C000Cu);
+    const uint32_t r2e = no_lop3_or_and(h2,                         0x00400040u, ql & 0x00300030u);
+    const uint32_t r2o = no_lop3_or_and(__byte_perm(h2, 0, 0x4341), 0x00400040u, t  & 0x00300030u);
+    const uint32_t r3e = no_lop3_or_and(hm << 5,                    0x01000100u, ql & 0x00C000C0u);
+    const uint32_t r3o = no_lop3_or_and(hm >> 3,                    0x01000100u, t  & 0x00C000C0u);
+    g0_e = *reinterpret_cast<const half2 *>(&r0e); g0_o = *reinterpret_cast<const half2 *>(&r0o);
+    g1_e = *reinterpret_cast<const half2 *>(&r1e); g1_o = *reinterpret_cast<const half2 *>(&r1o);
+    g2_e = *reinterpret_cast<const half2 *>(&r2e); g2_o = *reinterpret_cast<const half2 *>(&r2o);
+    g3_e = *reinterpret_cast<const half2 *>(&r3e); g3_o = *reinterpret_cast<const half2 *>(&r3o);
 }
 
 // UINT5 (Q5_K, 0..31 at bits[9..5], value = q5 * 2^-19)
