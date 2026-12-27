@@ -4,6 +4,8 @@
 // Subnormal-mantissa zero-HSUB2 INT4/UINT5/UINT6/INT8 -> half2 (HFMA2)
 // primitives for GPUs without native INT4/INT8 tensor cores (NV130 sm_60).
 //
+//   no_uint2x16_to_half2x8_sub_v1_raw     : 9-ALU 1-shift Q2_K -> 8x half2 (2^-24..2^-18)
+//   no_uint2x8_to_half2x4_sub_raw         : 8-ALU uniform Q2_0 -> 4x half2 * 2^-24
 //   no_int4x8_to_half2x4_sub_raw          : 4-ALU INT4x8 -> 4x half2 * 2^-18
 //   no_int4x8_to_half2x4_sub_v1_raw       : 1-shift INT4x8 -> split 2^-24 / 2^-20 half2
 //   no_int8x4_to_half2x2_sub_raw          : 4-ALU LOP3 INT8x4 -> 2x half2 * 2^-22
@@ -31,6 +33,48 @@
 //
 // Zero PRMT, zero LOP3, zero HSUB2, zero I2F, full 11-bit FP16 mantissa.
 // ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// UINT2 (Q2_K / Q2_0, 0..3 into FP16 subnormals, zero HSUB2)
+// ----------------------------------------------------------------------------
+
+// 9-ALU 1-shift UINT2x16 unpack (0.56 ALU/weight, zero PRMT, zero HSUB2):
+//   u = [b3:b2:b1:b0], each byte holds 4x 2-bit values [q3:q2:q1:q0].
+//   Matches Q2_K layout where each bit-pair belongs to a separate 32-elem sub-block:
+//     g0_{e,o}: bits[1:0] -> q * 2^-24   (pair with scale * 2^24)
+//     g1_{e,o}: bits[3:2] -> q * 2^-22   (pair with scale * 2^22)
+//     g2_{e,o}: bits[5:4] -> q * 2^-20   (pair with scale * 2^20)
+//     g3_{e,o}: bits[7:6] -> q * 2^-18   (pair with scale * 2^18)
+__device__ __forceinline__ void no_uint2x16_to_half2x8_sub_v1_raw(
+        uint32_t u,
+        half2 & g0_e, half2 & g0_o,
+        half2 & g1_e, half2 & g1_o,
+        half2 & g2_e, half2 & g2_o,
+        half2 & g3_e, half2 & g3_o) {
+    const uint32_t t   = u >> 8;
+    const uint32_t r0e = u & 0x00030003u, r0o = t & 0x00030003u;
+    const uint32_t r1e = u & 0x000C000Cu, r1o = t & 0x000C000Cu;
+    const uint32_t r2e = u & 0x00300030u, r2o = t & 0x00300030u;
+    const uint32_t r3e = u & 0x00C000C0u, r3o = t & 0x00C000C0u;
+    g0_e = *reinterpret_cast<const half2 *>(&r0e); g0_o = *reinterpret_cast<const half2 *>(&r0o);
+    g1_e = *reinterpret_cast<const half2 *>(&r1e); g1_o = *reinterpret_cast<const half2 *>(&r1o);
+    g2_e = *reinterpret_cast<const half2 *>(&r2e); g2_o = *reinterpret_cast<const half2 *>(&r2o);
+    g3_e = *reinterpret_cast<const half2 *>(&r3e); g3_o = *reinterpret_cast<const half2 *>(&r3o);
+}
+
+// 8-ALU uniform-scale UINT2x8 unpack (u16 = [b1:b0] -> 4x half2(b0_qk, b1_qk) * 2^-24, zero HSUB2).
+__device__ __forceinline__ void no_uint2x8_to_half2x4_sub_raw(
+        uint32_t u16, half2 & h0, half2 & h1, half2 & h2, half2 & h3) {
+    const uint32_t p  = __byte_perm(u16, 0u, 0x4140u);
+    const uint32_t r0 =  p       & 0x00030003u;
+    const uint32_t r1 = (p >> 2) & 0x00030003u;
+    const uint32_t r2 = (p >> 4) & 0x00030003u;
+    const uint32_t r3 = (p >> 6) & 0x00030003u;
+    h0 = *reinterpret_cast<const half2 *>(&r0);
+    h1 = *reinterpret_cast<const half2 *>(&r1);
+    h2 = *reinterpret_cast<const half2 *>(&r2);
+    h3 = *reinterpret_cast<const half2 *>(&r3);
+}
 
 // Unpack 8 unsigned 4-bit nibbles in uint32_t u ([b3:b2:b1:b0]) into 4 half2s:
 //   le = half2(b0_lo, b2_lo) * 2^-18
