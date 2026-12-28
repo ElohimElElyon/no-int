@@ -1,11 +1,11 @@
-# no-int
+# no-intq
 
-Single-header CUDA primitives unpacking `INT4`, `UINT5`, `UINT6`, and `INT8` weights directly into IEEE-754 `FP16` subnormals (`half2`) for `HFMA2` execution without `HSUB2`, `PRMT`, `I2F`, or native integer tensor cores.
+Single-header CUDA primitives unpacking quantized integer weights (`Q2_0`/`Q2_K`, `Q3_K`, `INT4`/`IQ4`, `UINT5`, `UINT6`, `INT8`) directly into IEEE-754 `FP16` subnormals (`half2`) for `HFMA2` execution on GP100 (`sm_60`) without `HSUB2`, `PRMT`, `I2F`, or native integer tensor cores.
 
 ## Usage
 
 ```cuda
-#include "no_int.cuh"
+#include "no_intq.cuh"
 
 __device__ float dot_u4x8(uint32_t w_u4x8, half2 y_le, half2 y_lo, half2 y_he, half2 y_ho) {
     // Subnormal weights carry an implicit 2^-18 scale; pre-scale activations to match.
@@ -45,4 +45,4 @@ __device__ float dot_u4x8(uint32_t w_u4x8, half2 y_le, half2 y_lo, half2 y_he, h
 | `no_shfl_lut16_u4x8_to_half2x4(u, lut, ...)` | Unpacks all 8 4-bit LUT weights in `u32` to `4x half2` |
 | `no_hfma2_dot16(w, y)` / `no_hfma2_dot32(w, y)` | 2-way unrolled `half2` dot product to `float` |
 
-Header: [include/no_int.cuh](include/no_int.cuh)
+Header: [include/no_intq.cuh](include/no_intq.cuh)
