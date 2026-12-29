@@ -12,6 +12,7 @@
 //   no_int4x8_to_half2x4_sub_v1_raw       : 1-shift INT4x8 -> split 2^-24 / 2^-20 half2
 //   no_int8x4_to_half2x2_sub_raw          : 4-ALU LOP3 INT8x4 -> 2x half2 * 2^-22
 //   no_int8x4_to_half2x2_sub_p24_raw      : 3-ALU PRMT INT8x4 -> 2x half2 * 2^-24 (0 shifts, 1 Pipe-A)
+//   no_int8x4_to_half2x2_sub_p24_io_raw   : 3-ALU in-order PRMT INT8x4 -> 2x half2 * 2^-24 (0 re-shuffle)
 //   no_int4x4_{lo,hi}_to_half2x2_sub_raw  : half-byte INT4x4 -> 2x half2 * 2^-18
 //   no_uint5x8_q5k_to_half2x4_sub_v1_raw  : 1-shift+LOP3 Q5_K -> split 2^-24 / 2^-20 half2
 //   no_uint5x8_q5k_to_half2x4_sub_raw     : Q5_K -> 4x half2 * 2^-19
@@ -146,6 +147,17 @@ __device__ __forceinline__ void no_int8x4_to_half2x2_sub_p24_raw(
     const uint32_t r_od = __byte_perm(u, 0u, 0x4341u);
     ev = *reinterpret_cast<const half2 *>(&r_ev);
     od = *reinterpret_cast<const half2 *>(&r_od);
+}
+
+// In-order 3-ALU PRMT INT8x4 -> 2x half2 * 2^-24 (h01 = (u0, u1), h23 = (u2, u3)):
+// Eliminates post-unpack re-shuffle PRMTs for linear half2 consumers.
+__device__ __forceinline__ void no_int8x4_to_half2x2_sub_p24_io_raw(
+        uint32_t s8_4, half2 & h01, half2 & h23) {
+    const uint32_t u   = s8_4 ^ 0x80808080u;
+    const uint32_t r01 = __byte_perm(u, 0u, 0x4140u);
+    const uint32_t r23 = __byte_perm(u, 0u, 0x4342u);
+    h01 = *reinterpret_cast<const half2 *>(&r01);
+    h23 = *reinterpret_cast<const half2 *>(&r23);
 }
 
 // Single-nibble-half INT4 (0..15 at bits[9..6], value = q4 * 2^-18)
